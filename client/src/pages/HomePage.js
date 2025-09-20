@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useInterview } from '../context/InterviewContext';
 import { FaUpload, FaBriefcase, FaRocket } from 'react-icons/fa';
+import { HomePageSkeleton } from '../components/Skeleton';
 
 const HomePage = () => {
   const navigate = useNavigate();
@@ -17,6 +18,7 @@ const HomePage = () => {
   const [selectedType, setSelectedType] = useState('behavioral');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [initialLoading, setInitialLoading] = useState(false);
 
   const handleResumeUpload = (e) => {
     const file = e.target.files[0];
@@ -42,6 +44,7 @@ const HomePage = () => {
     }
 
     setLoading(true);
+    setError('');
     
     const formData = new FormData();
     formData.append('jobDescription', localJD);
@@ -72,6 +75,10 @@ const HomePage = () => {
       setLoading(false);
     }
   };
+
+  if (initialLoading) {
+    return <HomePageSkeleton />;
+  }
 
   return (
     <div className="min-h-screen flex items-center justify-center p-8">

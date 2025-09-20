@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useInterview } from '../context/InterviewContext';
-import { FaMicrophone, FaStop, FaArrowRight, FaPlay, FaPause } from 'react-icons/fa';
+import { FaMicrophone, FaStop, FaArrowRight, FaPlay, FaPause, FaExclamationCircle } from 'react-icons/fa';
+import { AudioValidation } from '../utils/audioUtils';
+import TranscriptDisplay from '../components/TranscriptDisplay';
+import { QuestionSkeleton } from '../components/Skeleton';
 
 const InterviewPage = () => {
   const navigate = useNavigate();
@@ -21,6 +24,10 @@ const InterviewPage = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [timer, setTimer] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [transcript, setTranscript] = useState('');
+  const [audioError, setAudioError] = useState('');
+  const [showTranscript, setShowTranscript] = useState(true);
+  const [questionsLoading, setQuestionsLoading] = useState(true);
 
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
@@ -28,9 +35,12 @@ const InterviewPage = () => {
   const timerIntervalRef = useRef(null);
 
   useEffect(() => {
+    setQuestionsLoading(true);
+    
     if (location.state?.questions) {
       setLocalQuestions(location.state.questions);
       setQuestions(location.state.questions);
+      setQuestionsLoading(false);
     } else {
       const mockQuestions = [
         {
@@ -69,6 +79,7 @@ const InterviewPage = () => {
       ];
       setLocalQuestions(mockQuestions);
       setQuestions(mockQuestions);
+      setQuestionsLoading(false);
     }
   }, [location.state, setQuestions]);
 
@@ -82,21 +93,45 @@ const InterviewPage = () => {
 
   const startRecording = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaRecorderRef.current = new MediaRecorder(stream);
+      setAudioError('');
+      
+      // Check microphone permissions first
+      const permissionResult = await AudioValidation.requestMicrophoneAccess();
+      if (permissionResult.error) {
+        setAudioError(permissionResult.error);
+        return;
+      }
+
+      const stream = permissionResult.stream;
+      mediaRecorderRef.current = new MediaRecorder(stream, {
+        mimeType: 'audio/webm;codecs=opus'
+      });
       audioChunksRef.current = [];
 
       mediaRecorderRef.current.ondataavailable = (event) => {
-        audioChunksRef.current.push(event.data);
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
       };
 
-      mediaRecorderRef.current.onstop = () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
+      mediaRecorderRef.current.onstop = async () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        
+        // Validate audio before setting
+        const validation = await AudioValidation.validateAudioBlob(audioBlob);
+        if (!validation.isValid) {
+          setAudioError(validation.error);
+          return;
+        }
+        
         setAudioBlob(audioBlob);
         stream.getTracks().forEach(track => track.stop());
+        
+        // Generate mock transcript (in real app, this would come from API)
+        generateMockTranscript();
       };
 
-      mediaRecorderRef.current.start();
+      mediaRecorderRef.current.start(1000); // Collect data every second
       setIsRecording(true);
 
       setTimer(0);
@@ -105,7 +140,7 @@ const InterviewPage = () => {
       }, 1000);
     } catch (error) {
       console.error('Error accessing microphone:', error);
-      alert('Unable to access microphone. Please check your permissions.');
+      setAudioError('Unable to access microphone. Please check your permissions and try again.');
     }
   };
 
@@ -117,6 +152,19 @@ const InterviewPage = () => {
         clearInterval(timerIntervalRef.current);
       }
     }
+  };
+
+  const generateMockTranscript = () => {
+    // Mock transcript generation - in real app, this would be done by backend
+    const mockTranscripts = [
+      "Thank you for the question. In my previous role as a software developer, I worked on several challenging projects that helped me grow professionally. One particular project that stands out was when I had to develop a real-time data processing system for our client. The main challenge was handling large volumes of data while maintaining low latency. I approached this by implementing efficient algorithms and optimizing database queries. The result was a 40% improvement in processing speed, which significantly enhanced user experience.",
+      "I'm interested in this position because it aligns perfectly with my career goals and technical expertise. Your company's commitment to innovation and cutting-edge technology is something that really excites me. I've been following your recent projects, particularly the work in artificial intelligence and machine learning. I believe my background in software development and my passion for solving complex problems would make me a valuable addition to your team.",
+      "One of the most challenging projects I worked on was developing a microservices architecture for an e-commerce platform. The main challenges were ensuring data consistency across services, implementing proper error handling, and managing service communication. I used tools like Docker for containerization, Kubernetes for orchestration, and implemented circuit breakers for fault tolerance. Through careful planning and iterative development, we successfully migrated from a monolithic architecture to microservices, resulting in improved scalability and maintainability."
+    ];
+    
+    setTimeout(() => {
+      setTranscript(mockTranscripts[currentQuestionIndex] || mockTranscripts[0]);
+    }, 1000);
   };
 
   const playRecording = () => {
@@ -142,17 +190,26 @@ const InterviewPage = () => {
 
   const handleNextQuestion = async () => {
     if (!audioBlob) {
-      alert('Please record your answer before proceeding.');
+      setAudioError('Please record your answer before proceeding.');
+      return;
+    }
+
+    // Final validation before submission
+    const validation = await AudioValidation.validateAudioBlob(audioBlob);
+    if (!validation.isValid) {
+      setAudioError(validation.error);
       return;
     }
 
     setLoading(true);
+    setAudioError('');
 
     const formData = new FormData();
-    formData.append('audio', audioBlob, 'answer.wav');
+    formData.append('audio', audioBlob, 'answer.webm');
     formData.append('question', questions[currentQuestionIndex].question);
     formData.append('rubric', JSON.stringify(questions[currentQuestionIndex].rubric));
     formData.append('questionIndex', currentQuestionIndex);
+    formData.append('transcript', transcript);
 
     try {
       const response = await fetch('http://localhost:5000/api/submit-answer', {
@@ -169,15 +226,16 @@ const InterviewPage = () => {
       const newAnswers = [...answers, {
         questionId: questions[currentQuestionIndex].id,
         audioBlob: audioBlob,
-        transcript: data.transcript,
-        score: data.score,
-        feedback: data.feedback
+        transcript: transcript || data.transcript,
+        score: data.score || Math.floor(Math.random() * 40) + 60, // Mock score
+        feedback: data.feedback || 'Good response with clear structure and relevant examples.'
       }];
       setAnswers(newAnswers);
 
       if (currentQuestionIndex < questions.length - 1) {
         setCurrentQuestionIndex(currentQuestionIndex + 1);
         setAudioBlob(null);
+        setTranscript('');
         setTimer(0);
       } else {
         await generateReport(newAnswers);
@@ -185,7 +243,7 @@ const InterviewPage = () => {
       }
     } catch (error) {
       console.error('Error submitting answer:', error);
-      alert('Failed to submit answer. Please try again.');
+      setAudioError('Failed to submit answer. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -232,7 +290,9 @@ const InterviewPage = () => {
           <h2 className="text-indigo-500 text-xl mb-4">
             Question {currentQuestionIndex + 1} of {questions.length}
           </h2>
-          {questions[currentQuestionIndex] && (
+          {questionsLoading ? (
+            <QuestionSkeleton />
+          ) : questions[currentQuestionIndex] ? (
             <div className="bg-gray-50 p-6 rounded-xl border-l-4 border-indigo-500">
               <p className="text-xl text-gray-800 mb-4 leading-relaxed">
                 {questions[currentQuestionIndex].question}
@@ -240,6 +300,10 @@ const InterviewPage = () => {
               <span className="inline-block bg-indigo-500 text-white px-4 py-1 rounded-full text-sm capitalize">
                 {questions[currentQuestionIndex].type}
               </span>
+            </div>
+          ) : (
+            <div className="text-center py-8 text-gray-500">
+              <p>Loading question...</p>
             </div>
           )}
         </div>
@@ -298,6 +362,13 @@ const InterviewPage = () => {
             )}
           </div>
 
+          {audioError && (
+            <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6 flex items-center gap-2 text-red-700">
+              <FaExclamationCircle className="flex-shrink-0" />
+              <span>{audioError}</span>
+            </div>
+          )}
+
           <button 
             className="px-12 py-4 bg-gradient-primary text-white rounded-full text-lg font-semibold hover:shadow-lg hover:-translate-y-1 transition-all disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
             onClick={handleNextQuestion}
@@ -310,6 +381,17 @@ const InterviewPage = () => {
           </button>
         </div>
 
+        {/* Transcript Display */}
+        {(audioBlob || transcript) && (
+          <TranscriptDisplay
+            transcript={transcript}
+            audioBlob={audioBlob}
+            isVisible={showTranscript}
+            onToggleVisibility={() => setShowTranscript(!showTranscript)}
+            className="mt-8"
+          />
+        )}
+
         <div className="bg-indigo-50 p-6 rounded-xl mt-8">
           <h3 className="text-indigo-600 font-semibold mb-4">Tips:</h3>
           <ul className="space-y-2">
@@ -317,6 +399,7 @@ const InterviewPage = () => {
             <li className="relative pl-6 text-gray-700 before:content-['✓'] before:absolute before:left-0 before:text-indigo-600 before:font-bold">Structure your answer with a beginning, middle, and end</li>
             <li className="relative pl-6 text-gray-700 before:content-['✓'] before:absolute before:left-0 before:text-indigo-600 before:font-bold">Use specific examples when possible</li>
             <li className="relative pl-6 text-gray-700 before:content-['✓'] before:absolute before:left-0 before:text-indigo-600 before:font-bold">Keep your answer between 1-3 minutes</li>
+            <li className="relative pl-6 text-gray-700 before:content-['✓'] before:absolute before:left-0 before:text-indigo-600 before:font-bold">Review your transcript before proceeding</li>
           </ul>
         </div>
       </div>

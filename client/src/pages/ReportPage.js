@@ -2,13 +2,22 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useInterview } from '../context/InterviewContext';
 import { FaTrophy, FaChartBar, FaLightbulb, FaRedo, FaDownload, FaStar } from 'react-icons/fa';
+import { ReportSkeleton } from '../components/Skeleton';
 
 const ReportPage = () => {
   const navigate = useNavigate();
   const { report, answers, questions, resetInterview } = useInterview();
   const [overallScore, setOverallScore] = useState(0);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    setLoading(true);
+    
+    // Simulate loading time
+    const timer = setTimeout(() => {
+      setLoading(false);
+    }, 1500);
+    
     if (!report && answers.length === 0) {
       const mockReport = {
         overallScore: 78,
@@ -36,12 +45,18 @@ const ReportPage = () => {
         ]
       };
       setOverallScore(mockReport.overallScore);
+      clearTimeout(timer);
+      setLoading(false);
       return;
     }
 
     if (report) {
       setOverallScore(report.overallScore);
+      clearTimeout(timer);
+      setLoading(false);
     }
+    
+    return () => clearTimeout(timer);
   }, [report, answers]);
 
   const getScoreColor = (score) => {
@@ -118,6 +133,16 @@ ${(report?.recommendations || []).map((r, i) => `${i + 1}. ${r}`).join('\n')}
       "Work on conciseness while maintaining detail"
     ]
   };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen p-8 flex justify-center">
+        <div className="bg-white rounded-2xl shadow-2xl p-8 md:p-12 max-w-7xl w-full">
+          <ReportSkeleton />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen p-8 flex justify-center">
